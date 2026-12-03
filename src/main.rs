@@ -315,6 +315,7 @@ async fn main() -> Result<()> {
         // with a plain success. If the fruit wallet didn't shrink since the
         // last feed, that pet can't be fed right now — stop picking it.
         if let Some((pet_id, habitat, wallet_before)) = pending_feed.take() {
+            log_pet_feed_state(&session, "after next update", pet_id, &habitat);
             let wallet_now = state
                 .pets
                 .as_ref()
@@ -743,6 +744,30 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
+/// Diagnostic: dump what sf-api currently believes about one pet and its
+/// habitat's fruit wallet, so a feed's effect can be read off the run log.
+fn log_pet_feed_state(session: &SimpleSession, stage: &str, pet_id: u32, habitat: &str) {
+    let Some(pets) = session.game_state().and_then(|gs| gs.pets.as_ref()) else {
+        tracing::info!(stage, pet_id, habitat, "pet feed state: no pet gamestate");
+        return;
+    };
+    let Some(h) = game::habitat_from_name(habitat) else {
+        return;
+    };
+    let hab = sf_api::misc::EnumMapGet::get(&pets.habitats, h);
+    let pet = hab.pets.iter().find(|p| p.id == pet_id);
+    tracing::info!(
+        stage,
+        pet_id,
+        habitat,
+        level = pet.map(|p| p.level),
+        fruits_today = pet.map(|p| p.fruits_today),
+        wallet = hab.fruits,
+        max_pet_level = pets.max_pet_level,
+        "pet feed state"
+    );
+}
+
 async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Result<String> {
     use actions::Action;
     match action {
@@ -1071,16 +1096,28 @@ async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Resul
             Ok(format!("fortress: started upgrade of {building}"))
         }
         Action::FeedPet { pet_id, habitat } => {
-            let h = game::habitat_from_name(habitat)
+            game::habitat_from_name(habitat)
                 .ok_or_else(|| anyhow!("unknown habitat {habitat:?}"))?;
-            let fruit_idx = h as u32 + 1;
+            // sf-api 0.4.4 names the second argument `fruit_idx`, but the
+            // server expects the player's TOTAL fruit count across all
+            // habitats (a desync checksum, documented on sf-api main). Any
+            // other value is accepted without an error and silently ignored.
+            let fruit_idx: u32 = {
+                let gs = session
+                    .game_state()
+                    .ok_or_else(|| anyhow!("game_state missing before pet feed"))?;
+                let pets = gs.pets.as_ref().ok_or_else(|| anyhow!("pets not unlocked"))?;
+                pets.habitats.values().map(|hab| u32::from(hab.fruits)).sum()
+            };
+            log_pet_feed_state(session, "before feed", *pet_id, habitat);
             session
                 .send_command(Command::PetFeed {
                     pet_id: *pet_id,
                     fruit_idx,
                 })
                 .await?;
-            Ok(format!("fed pet {pet_id} ({habitat})"))
+            log_pet_feed_state(session, "after feed response", *pet_id, habitat);
+            Ok(format!("fed pet {pet_id} ({habitat}, total fruit {fruit_idx})"))
         }
         Action::FightPetHabitat { habitat } => {
             let h = game::habitat_from_name(habitat)
