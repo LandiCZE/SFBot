@@ -20,6 +20,10 @@ pub struct RuntimeCaps {
     pub underworld_disabled: bool,
     pub witch_disabled: bool,
     pub pets_disabled: bool,
+    // Pets whose feed the server accepted without an error but without
+    // consuming a fruit (daily cap reached, level cap, …). sf-api still
+    // reports them as feedable, so skip them for the rest of the session.
+    pub pets_feed_skipped: HashSet<u32>,
     pub portal_disabled: bool,
     pub guild_portal_disabled: bool,
     // Per-chest skip flags: server rejected a claim this session (sf-api
@@ -608,7 +612,11 @@ pub fn pick(state: &StateSummary, caps: &RuntimeCaps) -> Option<HeuristicPick> {
             if h.fruits_wallet == 0 {
                 continue;
             }
-            if let Some(&pet_id) = h.hungry_pet_ids.first() {
+            if let Some(&pet_id) = h
+                .hungry_pet_ids
+                .iter()
+                .find(|id| !caps.pets_feed_skipped.contains(id))
+            {
                 return Some(HeuristicPick {
                     action: Action::FeedPet {
                         pet_id,

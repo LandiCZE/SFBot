@@ -48,6 +48,9 @@ async fn main() -> Result<()> {
     let mut recent: VecDeque<log::DecisionLog> = VecDeque::with_capacity(6);
     let mut last_dungeon_refresh: Option<Instant> = None;
     let mut caps = strategy::RuntimeCaps::default();
+    // Last executed pet feed: (pet id, habitat, fruit wallet before the feed).
+    // Checked against the next cycle's fresh state to detect silent no-ops.
+    let mut pending_feed: Option<(u32, String, u16)> = None;
     let started_at = Instant::now();
 
     tracing::info!(
@@ -308,6 +311,25 @@ async fn main() -> Result<()> {
         // cap the per-cycle sleep at ~60s so attribute buys and the like
         // get a chance each minute. See the sleep step at the bottom.
 
+        // The server answers a feed it won't honour (daily cap, level cap)
+        // with a plain success. If the fruit wallet didn't shrink since the
+        // last feed, that pet can't be fed right now — stop picking it.
+        if let Some((pet_id, habitat, wallet_before)) = pending_feed.take() {
+            let wallet_now = state
+                .pets
+                .as_ref()
+                .and_then(|p| p.habitats.iter().find(|h| h.name == habitat))
+                .map(|h| h.fruits_wallet);
+            if wallet_now.is_some_and(|w| w >= wallet_before) {
+                caps.pets_feed_skipped.insert(pet_id);
+                tracing::warn!(
+                    pet_id,
+                    habitat = %habitat,
+                    "pet feed consumed no fruit — skipping this pet for the session"
+                );
+            }
+        }
+
         // Fully heuristic — no AI fallback. If nothing applies, wait.
         let decision = match strategy::pick(&state, &caps) {
             Some(h) => {
@@ -471,6 +493,19 @@ async fn main() -> Result<()> {
                 }
             }
         };
+
+        if executed {
+            if let actions::Action::FeedPet { pet_id, habitat } = &decision.action {
+                let wallet_before = state
+                    .pets
+                    .as_ref()
+                    .and_then(|p| p.habitats.iter().find(|h| h.name == *habitat))
+                    .map(|h| h.fruits_wallet);
+                if let Some(w) = wallet_before {
+                    pending_feed = Some((*pet_id, habitat.clone(), w));
+                }
+            }
+        }
 
         record_and_log(
             &log_path,

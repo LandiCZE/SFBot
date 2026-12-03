@@ -15,8 +15,10 @@ use sf_api::gamestate::unlockables::{HabitatExploration, HabitatType, Hellevator
 use sf_api::gamestate::legendary_dungeon::LegendaryDungeonStatus;
 use sf_api::misc::EnumMapGet;
 
-/// Daily per-pet fruit-feed cap in the official client (approximate).
-pub const PET_DAILY_FEED_CAP: u16 = 5;
+/// Daily per-pet fruit-feed cap. The server allows 3 fruits per pet per day
+/// and silently ignores further `PlayerPetFeed` commands (no error), so a
+/// higher value here makes the bot re-feed the same pet forever.
+pub const PET_DAILY_FEED_CAP: u16 = 3;
 
 #[derive(Serialize)]
 pub struct StateSummary {
