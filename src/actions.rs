@@ -10,6 +10,7 @@ pub enum Action {
     StartExpedition { expedition_index: u8 },
     BuyAttribute { attribute: Attr, points: u32 },
     EquipItem { backpack_slot: usize },
+    SocketGem { backpack_slot: usize, equipment_slot: String },
     SellItem { backpack_slot: usize },
     DrinkPotion { backpack_slot: usize },
     DismantleItem { backpack_slot: usize },
@@ -175,8 +176,30 @@ pub fn validate(action: &Action, state: &StateSummary) -> Result<(), String> {
             }
             Ok(())
         }
+        Action::SocketGem { backpack_slot, equipment_slot } => {
+            let b = backpack_item(*backpack_slot, state)?;
+            if b.gem.is_none() {
+                return Err(format!(
+                    "slot {backpack_slot} is not a gem ({})",
+                    b.item.kind
+                ));
+            }
+            let eq = state
+                .equipment
+                .iter()
+                .find(|e| e.slot == equipment_slot)
+                .ok_or_else(|| format!("nothing equipped in {equipment_slot}"))?;
+            // Never overwrite a socketed gem — that destroys it.
+            if !eq.has_empty_gem_socket {
+                return Err(format!("{equipment_slot} has no empty gem socket"));
+            }
+            Ok(())
+        }
         Action::SellItem { backpack_slot } => {
-            backpack_item(*backpack_slot, state)?;
+            let b = backpack_item(*backpack_slot, state)?;
+            if b.gem.is_some() {
+                return Err(format!("slot {backpack_slot} is a gem — gems are never sold"));
+            }
             Ok(())
         }
         Action::DrinkPotion { backpack_slot } => {

@@ -26,6 +26,10 @@ pub struct RuntimeCaps {
     pub pets_feed_skipped: HashSet<u32>,
     pub portal_disabled: bool,
     pub guild_portal_disabled: bool,
+    // Equipment slots ("hat", "ring", …) we already tried to socket a gem
+    // into this session. One attempt per slot, so a rejected or silently
+    // ignored socketing can't repeat every cycle.
+    pub gem_sockets_tried: HashSet<String>,
     // Server rejected a guild battle sign-up this session ("cannot do this
     // right now") while sf-api still shows the battle as joinable — e.g. a
     // member who joined the guild too recently. Don't retry every cycle.
@@ -191,6 +195,42 @@ pub fn pick(state: &StateSummary, caps: &RuntimeCaps) -> Option<HeuristicPick> {
                     });
                 }
             }
+        }
+    }
+
+    // 1a. Gems: put the best useful loose gem into an empty socket on an
+    //     equipped item. Only empty sockets — replacing destroys the old gem.
+    //     Gems that don't help this class stay in the backpack.
+    if let Some(eq) = state
+        .equipment
+        .iter()
+        .find(|e| e.has_empty_gem_socket && !caps.gem_sockets_tried.contains(e.slot))
+    {
+        let main_attr = state.character.main_attribute;
+        let score = |kind: &str, value: u32| -> u32 {
+            let weight = match kind {
+                "legendary" => 4,
+                "all" => 3,
+                "constitution" => 2,
+                k if k == main_attr => 2,
+                _ => 0,
+            };
+            value.saturating_mul(weight)
+        };
+        if let Some((b, _)) = state
+            .backpack
+            .iter()
+            .filter_map(|b| b.gem.as_ref().map(|g| (b, score(g.kind, g.value))))
+            .filter(|(_, s)| *s > 0)
+            .max_by_key(|(_, s)| *s)
+        {
+            return Some(HeuristicPick {
+                action: Action::SocketGem {
+                    backpack_slot: b.slot,
+                    equipment_slot: eq.slot.to_string(),
+                },
+                reason: "heuristic: socket useful gem into empty socket on equipped item",
+            });
         }
     }
 

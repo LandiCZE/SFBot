@@ -509,6 +509,14 @@ async fn main() -> Result<()> {
             }
         };
 
+        // One socketing attempt per equipment slot per session, whatever the
+        // outcome — see RuntimeCaps::gem_sockets_tried.
+        if !cfg.dry_run && invalid_reason.is_none() {
+            if let actions::Action::SocketGem { equipment_slot, .. } = &decision.action {
+                caps.gem_sockets_tried.insert(equipment_slot.clone());
+            }
+        }
+
         if executed {
             if let actions::Action::FeedPet { pet_id, habitat } = &decision.action {
                 let wallet_before = state
@@ -801,6 +809,41 @@ async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Resul
                 })
                 .await?;
             Ok(format!("started expedition #{expedition_index}"))
+        }
+        Action::SocketGem { backpack_slot, equipment_slot } => {
+            let to_slot = game::equipment_slot_from_name(equipment_slot)
+                .ok_or_else(|| anyhow!("unknown equipment slot {equipment_slot:?}"))?;
+            let (from_pos, item_ident, gem) = {
+                let gs = session
+                    .game_state()
+                    .ok_or_else(|| anyhow!("game_state missing before gem socketing"))?;
+                let (bag_pos, item) = gs
+                    .character
+                    .inventory
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, (bp, io))| {
+                        io.and_then(|it| if i + 1 == *backpack_slot { Some((bp, it)) } else { None })
+                    })
+                    .ok_or_else(|| anyhow!("backpack slot {backpack_slot} empty at execute"))?;
+                let sf_api::gamestate::items::ItemType::Gem(gem) = item.typ else {
+                    return Err(anyhow!("backpack slot {backpack_slot} is not a gem at execute"));
+                };
+                (PlayerItemPosition::from(bag_pos), item.command_ident(), gem)
+            };
+            // Dragging a gem onto an equipped item is the same item move as
+            // equipping; the server sockets it when the target has a slot.
+            session
+                .send_command(Command::Equip {
+                    from_pos,
+                    to_slot,
+                    item_ident,
+                })
+                .await?;
+            Ok(format!(
+                "socketed {:?} gem (+{}) into {equipment_slot}",
+                gem.typ, gem.value
+            ))
         }
         Action::StartGuardWork { hours } => {
             session

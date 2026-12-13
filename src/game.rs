@@ -6,7 +6,7 @@ use sf_api::gamestate::character::Character;
 use sf_api::gamestate::dungeons::{Dungeon, DungeonProgress, LightDungeon, ShadowDungeon};
 use sf_api::gamestate::fortress::{FortressBuildingType, FortressResourceType, FortressUnitType};
 use sf_api::gamestate::guild::{BattlesJoined, Guild, GuildRank, GuildSkill};
-use sf_api::gamestate::items::{EquipmentSlot, Item, ItemType, PotionSize, PotionType};
+use sf_api::gamestate::items::{EquipmentSlot, GemSlot, GemType, Item, ItemType, PotionSize, PotionType};
 use sf_api::gamestate::rewards::Reward;
 use sf_api::gamestate::social::ClaimableStatus;
 use sf_api::gamestate::tavern::{AvailableTasks, CurrentAction, ExpeditionStage};
@@ -462,6 +462,8 @@ pub struct FortressUpgradeInfo {
 pub struct EquippedSummary {
     pub slot: &'static str,
     pub item: ItemBrief,
+    /// The item has a gem socket with nothing in it.
+    pub has_empty_gem_socket: bool,
     pub main_stat_score: u32,
 }
 
@@ -474,6 +476,16 @@ pub struct BackpackItemSummary {
     pub main_stat_delta_vs_equipped: Option<i32>,
     pub is_junk: bool,
     pub potion: Option<PotionBrief>,
+    pub gem: Option<GemBrief>,
+}
+
+/// A loose gem in the backpack.
+#[derive(Serialize)]
+pub struct GemBrief {
+    /// "strength" | "dexterity" | "intelligence" | "constitution" | "luck" |
+    /// "all" | "legendary"
+    pub kind: &'static str,
+    pub value: u32,
 }
 
 #[derive(Serialize)]
@@ -706,6 +718,7 @@ impl StateSummary {
                 item_opt.as_ref().map(|item| EquippedSummary {
                     slot: slot_name(slot),
                     item: item_brief(item),
+                    has_empty_gem_socket: matches!(item.gem_slot, Some(GemSlot::Empty)),
                     main_stat_score: item_main_stat_score(item, main),
                 })
             })
@@ -764,6 +777,13 @@ impl StateSummary {
                         main_stat_delta_vs_equipped: delta,
                         is_junk,
                         potion,
+                        gem: match &item.typ {
+                            ItemType::Gem(gem) => Some(GemBrief {
+                                kind: gem_kind_name(gem.typ),
+                                value: gem.value,
+                            }),
+                            _ => None,
+                        },
                     }
                 })
             })
@@ -1727,6 +1747,34 @@ fn item_brief(item: &Item) -> ItemBrief {
         luck: *a.get(Luck),
         armor_or_weapon_val: item.type_specific_val,
     }
+}
+
+fn gem_kind_name(t: GemType) -> &'static str {
+    match t {
+        GemType::Strength => "strength",
+        GemType::Dexterity => "dexterity",
+        GemType::Intelligence => "intelligence",
+        GemType::Constitution => "constitution",
+        GemType::Luck => "luck",
+        GemType::All => "all",
+        GemType::Legendary => "legendary",
+    }
+}
+
+pub fn equipment_slot_from_name(n: &str) -> Option<EquipmentSlot> {
+    Some(match n {
+        "hat" => EquipmentSlot::Hat,
+        "chest" => EquipmentSlot::BreastPlate,
+        "gloves" => EquipmentSlot::Gloves,
+        "boots" => EquipmentSlot::FootWear,
+        "amulet" => EquipmentSlot::Amulet,
+        "belt" => EquipmentSlot::Belt,
+        "ring" => EquipmentSlot::Ring,
+        "talisman" => EquipmentSlot::Talisman,
+        "weapon" => EquipmentSlot::Weapon,
+        "offhand" => EquipmentSlot::Shield,
+        _ => return None,
+    })
 }
 
 fn slot_name(s: EquipmentSlot) -> &'static str {
