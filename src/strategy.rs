@@ -26,6 +26,11 @@ pub struct RuntimeCaps {
     pub pets_feed_skipped: HashSet<u32>,
     pub portal_disabled: bool,
     pub guild_portal_disabled: bool,
+    // Server rejected a guild battle sign-up this session ("cannot do this
+    // right now") while sf-api still shows the battle as joinable — e.g. a
+    // member who joined the guild too recently. Don't retry every cycle.
+    pub guild_join_attack_disabled: bool,
+    pub guild_join_defense_disabled: bool,
     // Per-chest skip flags: server rejected a claim this session (sf-api
     // thinks it's claimable but the server disagrees — e.g. "cannot do this
     // right now"). Keyed by chest position 0..=2 per track.
@@ -277,13 +282,17 @@ pub fn pick(state: &StateSummary, caps: &RuntimeCaps) -> Option<HeuristicPick> {
     //      - Portal fight once per day.
     //      - Hydra while remaining fights > 0 and off cooldown.
     if let Some(g) = state.guild.as_ref() {
-        if g.defending_sec_until.map(|s| s > 0).unwrap_or(false) && !g.joined_defense {
+        if g.defending_sec_until.map(|s| s > 0).unwrap_or(false) && !g.joined_defense
+            && !caps.guild_join_defense_disabled
+        {
             return Some(HeuristicPick {
                 action: Action::GuildJoinDefense,
                 reason: "heuristic: guild defense scheduled — sign up before it starts",
             });
         }
-        if g.attacking_sec_until.map(|s| s > 0).unwrap_or(false) && !g.joined_attack {
+        if g.attacking_sec_until.map(|s| s > 0).unwrap_or(false) && !g.joined_attack
+            && !caps.guild_join_attack_disabled
+        {
             return Some(HeuristicPick {
                 action: Action::GuildJoinAttack,
                 reason: "heuristic: guild attack scheduled — sign up before it starts",

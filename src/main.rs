@@ -398,6 +398,20 @@ async fn main() -> Result<()> {
                             // all documented failure modes (level, already
                             // fought, 0 HP, not in guild) are stable within
                             // a session.
+                            // Guild battle sign-ups: a rejection ("cannot do
+                            // this right now") repeats every cycle while the
+                            // battle is still scheduled. Skip for the session.
+                            match &decision.action {
+                                actions::Action::GuildJoinAttack => {
+                                    caps.guild_join_attack_disabled = true;
+                                    tracing::warn!("guild attack sign-up rejected — skipping for this session");
+                                }
+                                actions::Action::GuildJoinDefense => {
+                                    caps.guild_join_defense_disabled = true;
+                                    tracing::warn!("guild defense sign-up rejected — skipping for this session");
+                                }
+                                _ => {}
+                            }
                             if matches!(&decision.action, actions::Action::GuildPortalFight) {
                                 caps.guild_portal_disabled = true;
                                 tracing::warn!("disabling guild portal for this session");
