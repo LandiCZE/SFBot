@@ -748,6 +748,9 @@ impl StateSummary {
                             | ItemType::Mannequin
                             | ItemType::ToiletKey
                             | ItemType::QuickSandGlass
+                            // Gems (mined in the fortress) are kept for
+                            // socketing — never sold, dismantled or flushed.
+                            | ItemType::Gem(_)
                     );
                     // Treat equals as junk too — otherwise swap-outs after
                     // equipping an upgrade can sit in the backpack forever.
