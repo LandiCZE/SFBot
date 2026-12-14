@@ -50,10 +50,16 @@ pub struct RuntimeCaps {
     // condition is usually transient (key cards regenerate, event phases
     // change), so this is a cooldown rather than a session-wide disable.
     pub hellevator_backoff_until: Option<Instant>,
+    // Arena fight failed (opponent unreadable, response not parseable).
+    // Cooldown instead of retrying every cycle.
+    pub arena_backoff_until: Option<Instant>,
     // Server rejected a calendar claim this session; don't retry.
     pub calendar_disabled: bool,
     pub advent_calendar_disabled: bool,
 }
+
+/// How long to stop picking arena fights after one fails.
+pub const ARENA_BACKOFF: Duration = Duration::from_secs(15 * 60);
 
 /// How long to stop picking hellevator actions after the server rejects one.
 pub const HELLEVATOR_BACKOFF: Duration = Duration::from_secs(30 * 60);
@@ -863,7 +869,10 @@ pub fn pick(state: &StateSummary, caps: &RuntimeCaps) -> Option<HeuristicPick> {
     }
 
     // 8. Arena fight.
-    if state.arena.off_cooldown && !state.arena.enemy_ids.is_empty() {
+    let arena_backed_off = caps
+        .arena_backoff_until
+        .is_some_and(|until| Instant::now() < until);
+    if state.arena.off_cooldown && !state.arena.enemy_ids.is_empty() && !arena_backed_off {
         return Some(HeuristicPick {
             action: Action::FightArena,
             reason: "heuristic: arena off cooldown + opponents visible",

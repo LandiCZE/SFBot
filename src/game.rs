@@ -335,7 +335,6 @@ pub struct TowerBrief {
 pub struct PortalBrief {
     pub can_fight: bool,
     pub finished: u16,
-    pub enemy_level: u32,
     pub enemy_hp_percentage: u8,
 }
 
@@ -1406,7 +1405,6 @@ fn dungeons_summary(gs: &GameState, my_level: u16) -> DungeonsSummary {
     let portal = gs.dungeons.portal.as_ref().map(|p| PortalBrief {
         can_fight: p.can_fight,
         finished: p.finished,
-        enemy_level: p.enemy_level,
         enemy_hp_percentage: p.enemy_hp_percentage,
     });
 

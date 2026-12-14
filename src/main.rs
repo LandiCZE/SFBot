@@ -412,6 +412,17 @@ async fn main() -> Result<()> {
                                 }
                                 _ => {}
                             }
+                            // Arena: whatever went wrong (no readable
+                            // opponent, fight response not parseable) will
+                            // most likely repeat until the opponents change.
+                            if matches!(&decision.action, actions::Action::FightArena) {
+                                caps.arena_backoff_until =
+                                    Some(Instant::now() + strategy::ARENA_BACKOFF);
+                                tracing::warn!(
+                                    mins = strategy::ARENA_BACKOFF.as_secs() / 60,
+                                    "arena fight failed — backing off"
+                                );
+                            }
                             if matches!(&decision.action, actions::Action::GuildPortalFight) {
                                 caps.guild_portal_disabled = true;
                                 tracing::warn!("disabling guild portal for this session");
@@ -1037,7 +1048,8 @@ async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Resul
                 "offhand" => EquipmentSlot::Shield,
                 other => return Err(anyhow!("unknown equipment slot {other:?}")),
             };
-            let item_ident = {
+            // Only checks that the slot still holds an item.
+            let _ = {
                 let gs = session
                     .game_state()
                     .ok_or_else(|| anyhow!("game_state missing before blacksmith upgrade"))?;
@@ -1053,10 +1065,9 @@ async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Resul
                     .command_ident()
             };
             session
-                .send_command(Command::Blacksmith {
+                .send_command(Command::BlacksmithUpgradeItem {
                     item_pos: PlayerItemPosition::from(eq_slot),
-                    action: BlacksmithAction::Upgrade,
-                    item_ident,
+                    amount: 1,
                 })
                 .await?;
             Ok(format!("blacksmith upgraded equipped {slot}"))
@@ -1155,10 +1166,9 @@ async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Resul
         Action::FeedPet { pet_id, habitat } => {
             game::habitat_from_name(habitat)
                 .ok_or_else(|| anyhow!("unknown habitat {habitat:?}"))?;
-            // sf-api 0.4.4 names the second argument `fruit_idx`, but the
-            // server expects the player's TOTAL fruit count across all
-            // habitats (a desync checksum, documented on sf-api main). Any
-            // other value is accepted without an error and silently ignored.
+            // The server expects the player's TOTAL fruit count across all
+            // habitats (a desync checksum). Any other value is accepted
+            // without an error and silently ignored.
             let fruit_idx: u32 = {
                 let gs = session
                     .game_state()
@@ -1170,7 +1180,7 @@ async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Resul
             session
                 .send_command(Command::PetFeed {
                     pet_id: *pet_id,
-                    fruit_idx,
+                    total_fruit_count: fruit_idx,
                 })
                 .await?;
             log_pet_feed_state(session, "after feed response", *pet_id, habitat);
@@ -1283,13 +1293,13 @@ async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Resul
         }
         Action::OpenMail { pos } => {
             session
-                .send_command(Command::MessageOpen { pos: *pos as i32 })
+                .send_command(Command::MessageOpen { msg_id: *pos as i32 + 1 })
                 .await?;
             Ok(format!("opened mail at pos {pos}"))
         }
         Action::DeleteAllMail => {
             // -1 is the server-side "delete all" sentinel.
-            session.send_command(Command::MessageDelete { pos: -1 }).await?;
+            session.send_command(Command::MessageDelete { msg_id: -1 }).await?;
             Ok("deleted all mail".to_string())
         }
         Action::ClaimPendingMail { msg_id } => {
@@ -1410,24 +1420,34 @@ async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Resul
                     .filter(|&id| id != 0)
                     .collect()
             };
+            // Look each opponent up on its own. A profile sf-api can't parse
+            // (e.g. a character class newer than the library) must only
+            // drop that opponent, not the whole fight. sf-api wipes its
+            // gamestate on any command error, so results are collected as
+            // we go and the state is refreshed after a failure.
+            let mut resolved: Vec<(String, u16)> = Vec::new();
             for id in &enemy_ids {
-                session
+                match session
                     .send_command(Command::ViewPlayer {
                         ident: id.to_string(),
                     })
-                    .await?;
+                    .await
+                {
+                    Ok(gs) => {
+                        if let Some(op) = gs.lookup.lookup_pid(*id) {
+                            resolved.push((op.name.clone(), op.level));
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(enemy_id = id, "arena opponent lookup failed — skipping: {e:#}");
+                        session.send_command(Command::Update).await?;
+                    }
+                }
             }
-            let target = {
-                let gs = session
-                    .game_state()
-                    .ok_or_else(|| anyhow!("game_state missing after lookups"))?;
-                enemy_ids
-                    .iter()
-                    .filter_map(|&id| gs.lookup.lookup_pid(id))
-                    .min_by_key(|op| op.level)
-                    .map(|op| (op.name.clone(), op.level))
-                    .ok_or_else(|| anyhow!("no arena opponent resolved"))?
-            };
+            let target = resolved
+                .into_iter()
+                .min_by_key(|(_, level)| *level)
+                .ok_or_else(|| anyhow!("no arena opponent resolved"))?;
             session
                 .send_command(Command::Fight {
                     name: target.0.clone(),
