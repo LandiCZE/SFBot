@@ -526,6 +526,11 @@ async fn main() -> Result<()> {
             if let actions::Action::SocketGem { equipment_slot, .. } = &decision.action {
                 caps.gem_sockets_tried.insert(equipment_slot.clone());
             }
+            // Same for mail: one open attempt per message per session — see
+            // RuntimeCaps::mail_open_tried.
+            if let actions::Action::OpenMail { msg_id } = &decision.action {
+                caps.mail_open_tried.insert(*msg_id);
+            }
         }
 
         if executed {
@@ -1291,11 +1296,11 @@ async fn execute(session: &mut SimpleSession, action: &actions::Action) -> Resul
             session.send_command(Command::CollectAdventsCalendar).await?;
             Ok("collected advent calendar".to_string())
         }
-        Action::OpenMail { pos } => {
+        Action::OpenMail { msg_id } => {
             session
-                .send_command(Command::MessageOpen { msg_id: *pos as i32 + 1 })
+                .send_command(Command::MessageOpen { msg_id: *msg_id })
                 .await?;
-            Ok(format!("opened mail at pos {pos}"))
+            Ok(format!("opened mail {msg_id}"))
         }
         Action::DeleteAllMail => {
             // -1 is the server-side "delete all" sentinel.

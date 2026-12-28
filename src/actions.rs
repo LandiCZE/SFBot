@@ -45,7 +45,7 @@ pub enum Action {
     ClaimTaskChest { track: String, pos: u8 },
     CollectCalendar,
     CollectAdventCalendar,
-    OpenMail { pos: u8 },
+    OpenMail { msg_id: i32 },
     DeleteAllMail,
     ClaimPendingMail { msg_id: i64 },
     SetQuestingPreference { prefer_quests: bool },
@@ -597,12 +597,9 @@ pub fn validate(action: &Action, state: &StateSummary) -> Result<(), String> {
             }
             Ok(())
         }
-        Action::OpenMail { pos } => {
-            if (*pos as usize) >= state.mail.inbox_total {
-                return Err(format!(
-                    "mail pos {pos} out of range (inbox has {})",
-                    state.mail.inbox_total
-                ));
+        Action::OpenMail { msg_id } => {
+            if !state.mail.unread_ids.contains(msg_id) {
+                return Err(format!("no unread mail with msg_id {msg_id}"));
             }
             Ok(())
         }

@@ -30,6 +30,10 @@ pub struct RuntimeCaps {
     // into this session. One attempt per slot, so a rejected or silently
     // ignored socketing can't repeat every cycle.
     pub gem_sockets_tried: HashSet<String>,
+    // Inbox msg_ids we already tried to open this session. sf-api only
+    // refreshes the read flag when the server resends the inbox list, and a
+    // rejected open ("messageid not found") would otherwise repeat forever.
+    pub mail_open_tried: HashSet<i32>,
     // Server rejected a guild battle sign-up this session ("cannot do this
     // right now") while sf-api still shows the battle as joinable — e.g. a
     // member who joined the guild too recently. Don't retry every cycle.
@@ -416,12 +420,15 @@ pub fn pick(state: &StateSummary, caps: &RuntimeCaps) -> Option<HeuristicPick> {
     }
 
     // 3e. Open unread mail (first unread; delete-all later as housekeeping).
-    if state.mail.inbox_unread > 0 && state.mail.inbox_total > 0 {
-        // Open the first entry — unread entries tend to be at the top; a
-        // single pos=0 Open suffices and the inbox position shifts semantics
-        // after each read anyway.
+    //     The server addresses messages by their msg_id, not inbox position.
+    if let Some(&msg_id) = state
+        .mail
+        .unread_ids
+        .iter()
+        .find(|id| !caps.mail_open_tried.contains(*id))
+    {
         return Some(HeuristicPick {
-            action: Action::OpenMail { pos: 0 },
+            action: Action::OpenMail { msg_id },
             reason: "heuristic: open unread mail",
         });
     }

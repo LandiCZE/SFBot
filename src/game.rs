@@ -388,6 +388,7 @@ pub struct TasksSummary {
 pub struct MailSummary {
     pub inbox_total: usize,
     pub inbox_unread: usize,
+    pub unread_ids: Vec<i32>, // msg_id of unread inbox entries, inbox order
     pub inbox_capacity: u16,
     pub claimables_pending: Vec<i64>, // msg_id of claimable mail not yet claimed and not expired
 }
@@ -1363,10 +1364,16 @@ fn mail_summary(gs: &GameState) -> MailSummary {
         })
         .map(|c| c.msg_id)
         .collect();
-    let unread = m.inbox.iter().filter(|e| !e.read).count();
+    let unread_ids: Vec<i32> = m
+        .inbox
+        .iter()
+        .filter(|e| !e.read)
+        .map(|e| e.msg_id)
+        .collect();
     MailSummary {
         inbox_total: m.inbox.len(),
-        inbox_unread: unread,
+        inbox_unread: unread_ids.len(),
+        unread_ids,
         inbox_capacity: m.inbox_capacity,
         claimables_pending,
     }
