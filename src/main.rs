@@ -17,6 +17,7 @@ use tracing_subscriber::EnvFilter;
 mod actions;
 mod expedition_policy;
 mod game;
+mod legendary;
 mod log;
 mod strategy;
 
@@ -48,6 +49,7 @@ async fn main() -> Result<()> {
     let mut recent: VecDeque<log::DecisionLog> = VecDeque::with_capacity(6);
     let mut last_dungeon_refresh: Option<Instant> = None;
     let mut caps = strategy::RuntimeCaps::default();
+    let mut legendary_autopilot = legendary::Autopilot::default();
     // Last executed pet feed: (pet id, habitat, fruit wallet before the feed).
     // Checked against the next cycle's fresh state to detect silent no-ops.
     let mut pending_feed: Option<(u32, String, u16)> = None;
@@ -150,55 +152,10 @@ async fn main() -> Result<()> {
             }
         }
 
-        // Legendary dungeon autopilot: walk through the state machine. All
-        // decisions are "always first option" except Healing (don't touch —
-        // the server auto-charges mushrooms for a heal) and TakeItem (needs
-        // inventory logic we don't implement yet).
-        let legendary_action = {
-            use sf_api::gamestate::legendary_dungeon::{
-                LegendaryDungeonStatus, RoomEncounter, RoomStatus, RoomType,
-            };
-            let gs_opt = session.game_state();
-            gs_opt.and_then(|gs| match gs.legendary_dungeon.status() {
-                LegendaryDungeonStatus::Room {
-                    status: RoomStatus::Entered,
-                    encounter,
-                    typ,
-                    ..
-                } => match encounter {
-                    RoomEncounter::Monster(_) => Some(Command::LegendaryDungeonMonsterFight),
-                    _ if matches!(typ, RoomType::Generic | RoomType::Encounter) => {
-                        Some(Command::LegendaryDungeonEncounterInteract)
-                    }
-                    _ => Some(Command::LegendaryDungeonRoomInteract),
-                },
-                LegendaryDungeonStatus::Room {
-                    status: RoomStatus::Finished,
-                    ..
-                } => Some(Command::LegendaryDungeonForcedContinue),
-                LegendaryDungeonStatus::DoorSelect { doors, .. } => doors.first().map(|d| {
-                    Command::LegendaryDungeonPickDoor { pos: 0, typ: d.typ }
-                }),
-                LegendaryDungeonStatus::PickGem { available_gems, .. } => {
-                    available_gems.first().map(|g| Command::LegendaryDungeonPickGem {
-                        gem_type: g.typ,
-                    })
-                }
-                // Healing: do nothing. Any interact here could cost mushrooms.
-                LegendaryDungeonStatus::Healing { .. } => None,
-                // Everything else — not_entered/take_item/unknown/unavailable/ended — skip.
-                _ => None,
-            })
-        };
-        if let Some(cmd) = legendary_action {
-            if !cfg.dry_run {
-                if let Err(e) = session.send_command(cmd).await {
-                    tracing::debug!("legendary dungeon autopilot: {e:#}");
-                } else {
-                    tracing::info!("legendary dungeon: progressed one step");
-                }
-            }
-        }
+        // Legendary dungeon autopilot: enter the event dungeon and walk it a
+        // few steps per cycle (doors, fights, loot, gems). Never spends
+        // mushrooms — see legendary.rs.
+        legendary_autopilot.run(&mut session, cfg.dry_run).await;
 
         // Underworld autopilot: finish an upgrade whose timer has elapsed.
         if let Some(gs) = session.game_state() {
